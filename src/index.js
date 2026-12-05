@@ -4,6 +4,7 @@ const express = require("express");
 const pino = require("pino");
 const fs = require("fs");
 const path = require("path");
+const QRCode = require("qrcode");
 const {
   default: makeWASocket,
   useMultiFileAuthState,
@@ -21,52 +22,48 @@ const OWNER_NAME = process.env.OWNER_NAME || "KING DULA BOT";
 const OWNER_AGE = process.env.OWNER_AGE || "20";
 const OWNER_NUMBER = process.env.OWNER_NUMBER || "0787535242";
 let sock;
-let latestPairCode = "";
+let latestQrImage = "";
 let connectionStatus = "disconnected";
 let starting = false;
 
 app.get("/", (_req, res) => {
-  res.type("html").send(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>${OWNER_NAME}</title><style>body{margin:0;background:#100d18;color:#fff;font:16px Arial;display:grid;place-items:center;min-height:100vh}.card{max-width:440px;margin:20px;padding:28px;border:1px solid #69469b;border-radius:20px;background:#21182e;text-align:center}h1{color:#d8b5ff}input,button{box-sizing:border-box;width:100%;padding:14px;margin-top:12px;border-radius:10px;border:0}button{background:#8c55d9;color:white;font-weight:bold}small{color:#c8bbd9}</style></head><body><main class="card"><h1>👑 ${OWNER_NAME}</h1><p>WhatsApp Connect</p><form method="post" action="/pair"><input name="number" placeholder="WhatsApp number e.g. 9477XXXXXXX" required><button>Get Pair Code</button></form><p><small>Status: ${connectionStatus}</small></p><p><small>Use your own WhatsApp account. Never share your pairing code.</small></p></main></body></html>`);
+  res.type("html").send(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>${OWNER_NAME}</title><style>body{margin:0;background:#100d18;color:#fff;font:16px Arial;display:grid;place-items:center;min-height:100vh}.card{max-width:440px;margin:20px;padding:28px;border:1px solid #69469b;border-radius:20px;background:#21182e;text-align:center}h1,h2{color:#d8b5ff}button{box-sizing:border-box;width:100%;padding:14px;margin-top:12px;border-radius:10px;border:0;background:#8c55d9;color:white;font-weight:bold}small{color:#c8bbd9}</style></head><body><main class="card"><h1>👑 ${OWNER_NAME}</h1><p>WhatsApp Connect</p><form method="post" action="/connect"><button>Start WhatsApp & Show QR</button></form><p><small>Status: ${connectionStatus}</small></p><p><small>Use your own WhatsApp account. Never share your QR code.</small></p></main></body></html>`);
 });
 
-app.post("/pair", async (req, res) => {
-  const number = String(req.body.number || "").replace(/\D/g, "");
-  if (number.length < 8 || number.length > 15) return res.status(400).send("Enter a valid international phone number without +.");
+app.post("/connect", async (_req, res) => {
   try {
-    await startBot(number);
-    const code = await waitForPairCode();
-    res.type("html").send(`<body style="background:#100d18;color:white;font:18px Arial;text-align:center;padding:40px"><h2>👑 ${OWNER_NAME}</h2><p>Your WhatsApp pairing code:</p><h1 style="letter-spacing:8px;color:#d8b5ff">${code || "Please refresh in a moment"}</h1><p>WhatsApp → Linked devices → Link a device → Link with phone number</p><p>Do not share this code.</p><a style="color:#d8b5ff" href="/">Back</a></body>`);
+    await startBot();
+    res.type("html").send(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect ${OWNER_NAME}</title><style>body{margin:0;background:#100d18;color:#fff;font:16px Arial;display:grid;place-items:center;min-height:100vh}.card{max-width:440px;margin:20px;padding:28px;border:1px solid #69469b;border-radius:20px;background:#21182e;text-align:center}h2{color:#d8b5ff}img{width:100%;max-width:300px;background:#fff;padding:10px;border-radius:12px;box-sizing:border-box}small{color:#c8bbd9}</style></head><body><main class="card"><h2>👑 ${OWNER_NAME}</h2><p id="message">Waiting for WhatsApp QR code...</p><img id="qr" alt="WhatsApp QR code" hidden><p id="status">Status: connecting</p><small>Use another device to open WhatsApp → Linked Devices → Link a Device, then scan this QR code. Never share this QR code.</small><p><a style="color:#d8b5ff" href="/">Back</a></p></main><script>async function refresh(){try{const r=await fetch('/qr');const d=await r.json();const img=document.getElementById('qr');document.getElementById('status').textContent='Status: '+d.status;if(d.qr){img.src=d.qr;img.hidden=false;document.getElementById('message').textContent='Scan this QR code with WhatsApp';}else if(d.status==='connected'){img.hidden=true;document.getElementById('message').textContent='WhatsApp connected successfully!';}else{img.hidden=true;document.getElementById('message').textContent='Waiting for QR code...';}}catch(e){document.getElementById('message').textContent='Could not load QR. Refresh this page.';}}refresh();setInterval(refresh,1500);</script></body></html>`);
   } catch (e) {
-    console.error(e);
-    res.status(500).send("Could not create pairing code. Check server logs and try again.");
+    console.error("Could not start WhatsApp:", e);
+    res.status(500).send("Could not start WhatsApp. Check server logs.");
   }
 });
 
-app.get("/status", (_req, res) => res.json({ name: OWNER_NAME, status: connectionStatus, pairCodeAvailable: Boolean(latestPairCode) }));
+app.get("/qr", (_req, res) => {
+  res.json({ qr: latestQrImage, status: connectionStatus });
+});
+
+app.get("/status", (_req, res) => res.json({
+  name: OWNER_NAME,
+  status: connectionStatus,
+  qrAvailable: Boolean(latestQrImage)
+}));
 
 app.listen(PORT, "0.0.0.0", () => console.log(`${OWNER_NAME} web server listening on ${PORT}`));
 
-function waitForPairCode() {
-  return new Promise(resolve => {
-    if (latestPairCode) return resolve(latestPairCode);
-    const start = Date.now();
-    const timer = setInterval(() => {
-      if (latestPairCode || Date.now() - start > 25000) {
-        clearInterval(timer);
-        resolve(latestPairCode);
-      }
-    }, 500);
-  });
-}
-
-async function startBot(number) {
+async function startBot() {
   if (starting) return;
   starting = true;
+  latestQrImage = "";
+  connectionStatus = "connecting";
+
   try {
     const authDir = path.join(process.cwd(), "auth_info");
     fs.mkdirSync(authDir, { recursive: true });
     const { state, saveCreds } = await useMultiFileAuthState(authDir);
     const { version } = await fetchLatestBaileysVersion();
+
     sock = makeWASocket({
       version,
       auth: state,
@@ -74,28 +71,45 @@ async function startBot(number) {
       printQRInTerminal: false,
       browser: ["KING DULA BOT", "Chrome", "1.0.0"]
     });
+
     sock.ev.on("creds.update", saveCreds);
+
     sock.ev.on("connection.update", async update => {
-      const { connection, lastDisconnect } = update;
+      const { connection, lastDisconnect, qr } = update;
+
+      if (qr) {
+        try {
+          latestQrImage = await QRCode.toDataURL(qr, {
+            errorCorrectionLevel: "M",
+            margin: 2,
+            width: 320
+          });
+          connectionStatus = "waiting_for_scan";
+          console.log("WhatsApp QR code generated. Keep it private.");
+        } catch (e) {
+          console.error("QR generation error:", e);
+        }
+      }
+
       if (connection === "open") {
         connectionStatus = "connected";
-        latestPairCode = "";
+        latestQrImage = "";
         console.log("WhatsApp connected.");
       } else if (connection === "close") {
         connectionStatus = "disconnected";
+        latestQrImage = "";
         console.error("WhatsApp disconnect:", lastDisconnect?.error);
+
         const statusCode = lastDisconnect?.error?.output?.statusCode;
-        if (statusCode !== DisconnectReason.loggedOut) {
+        if (statusCode === DisconnectReason.loggedOut) {
+          console.log("WhatsApp session logged out. A fresh QR login is required.");
+        } else {
           starting = false;
-          setTimeout(() => startBot(number).catch(console.error), 3000);
+          setTimeout(() => startBot().catch(console.error), 3000);
         }
       }
     });
-    if (!state.creds.registered) {
-      await new Promise(resolve => setTimeout(resolve, 1200));
-      latestPairCode = await sock.requestPairingCode(number);
-      console.log("Pairing code generated. Keep it private.");
-    }
+
     sock.ev.on("messages.upsert", async ({ messages, type }) => {
       if (type !== "notify") return;
       for (const msg of messages) {
