@@ -1,3 +1,4 @@
+
 require("dotenv").config();
 const express = require("express");
 const pino = require("pino");
@@ -15,7 +16,7 @@ const app = express();
 app.use(express.json());
 app.use(express.urlencoded({ extended: false }));
 
-const PORT = Number(process.env.PORT || 3000);
+const PORT = Number(process.env.SERVER_PORT || process.env.PORT || 25851);
 const OWNER_NAME = process.env.OWNER_NAME || "KING DULA BOT";
 const OWNER_AGE = process.env.OWNER_AGE || "20";
 const OWNER_NUMBER = process.env.OWNER_NUMBER || "0787535242";
@@ -43,7 +44,7 @@ app.post("/pair", async (req, res) => {
 
 app.get("/status", (_req, res) => res.json({ name: OWNER_NAME, status: connectionStatus, pairCodeAvailable: Boolean(latestPairCode) }));
 
-app.listen(PORT, () => console.log(`${OWNER_NAME} web server listening on ${PORT}`));
+app.listen(PORT, "0.0.0.0", () => console.log(`${OWNER_NAME} web server listening on ${PORT}`));
 
 function waitForPairCode() {
   return new Promise(resolve => {
