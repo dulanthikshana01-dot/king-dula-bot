@@ -83,6 +83,7 @@ async function startBot(number) {
         console.log("WhatsApp connected.");
       } else if (connection === "close") {
         connectionStatus = "disconnected";
+        console.error("WhatsApp disconnect:", lastDisconnect?.error);
         const statusCode = lastDisconnect?.error?.output?.statusCode;
         if (statusCode !== DisconnectReason.loggedOut) {
           starting = false;
